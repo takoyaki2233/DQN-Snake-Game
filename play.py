@@ -132,6 +132,7 @@ def run(width, height):
     from game import SnakeGame, STRAIGHT, TURN_LEFT, TURN_RIGHT
 
     game = SnakeGame(width, height)
+    game.reset()
     screen = open_window(game)
     try:
         draw(screen, game, manual=True)
