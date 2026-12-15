@@ -11,9 +11,12 @@ import numpy as np
 from game import SnakeGame, STRAIGHT, TURN_LEFT, TURN_RIGHT
 
 
+REWARDS = {"move": -0.01, "food": 10.0, "death": -10.0, "win": 20.0}
+
+
 class EnvironmentTests(unittest.TestCase):
     def test_gymnasium_contract(self):
-        game = SnakeGame(4, 3, time_out=5)
+        game = SnakeGame(4, 3, render_mode=None, time_out=5, rewards=REWARDS)
         with self.assertRaises(ResetNeeded):
             game.step(STRAIGHT)
         check_env(game, skip_render_check=True)
@@ -21,7 +24,7 @@ class EnvironmentTests(unittest.TestCase):
             self.assertTrue(env.observation_space.contains(env.observation_space.sample()))
 
     def test_seed_snapshot_and_headless(self):
-        game = SnakeGame()
+        game = SnakeGame(5, 5, render_mode=None, time_out=None, rewards=REWARDS)
         obs, info = game.reset(seed=42)
         same_obs, same_info = game.reset(seed=42)
         self.assertEqual(info, same_info)
@@ -38,12 +41,13 @@ class EnvironmentTests(unittest.TestCase):
         game.close()
         subprocess.run([sys.executable, '-c',
                         'import sys; from game import SnakeGame; '
-                        'g = SnakeGame(); g.render(); g.close(); '
+                        'g = SnakeGame(5, 5, render_mode=None, time_out=None, '
+                        f'rewards={REWARDS!r}); g.render(); g.close(); '
                         'assert "pygame" not in sys.modules; '
                         'assert "play" not in sys.modules'], check=True)
 
     def test_turns_and_death(self):
-        game = SnakeGame()
+        game = SnakeGame(5, 5, render_mode=None, time_out=None, rewards=REWARDS)
         game.reset()
         game.food = (4, 4)
         self.assertEqual(game.step(TURN_RIGHT)[0]['snake'][:2].tolist(), [0, 1])
@@ -56,7 +60,8 @@ class EnvironmentTests(unittest.TestCase):
             game.step(STRAIGHT)
 
     def test_food_rewards_and_win(self):
-        game = SnakeGame(rewards={'food': 7, 'win': 30})
+        game = SnakeGame(5, 5, render_mode=None, time_out=None,
+                         rewards={**REWARDS, 'food': 7, 'win': 30})
         game.reset()
         game.food = (1, 0)
         obs, reward, game_over, is_timed_out, info = game.step(STRAIGHT)
@@ -64,19 +69,20 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual((reward, obs['steps_since_food'].item()), (7, 0))
         self.assertEqual(info, {'score': 1, 'ate_food': True, 'reason': None})
         self.assertFalse(game_over or is_timed_out)
-        game = SnakeGame(2, 1, rewards={'win': 30}, time_out=1)
+        game = SnakeGame(2, 1, render_mode=None, time_out=1,
+                         rewards={**REWARDS, 'win': 30})
         game.reset()
         obs, reward, game_over, is_timed_out, info = game.step(STRAIGHT)
         self.assertEqual((reward, game_over, is_timed_out, info['reason']),
                          (30, True, False, 'win'))
         self.assertEqual(obs['food'].tolist(), [-1, -1])
-        game = SnakeGame(1, 1)
+        game = SnakeGame(1, 1, render_mode=None, time_out=None, rewards=REWARDS)
         _, info = game.reset()
         self.assertEqual(info['reason'], 'win')
         self.assertEqual(game.step(STRAIGHT)[1:4], (20.0, True, False))
 
     def test_time_out_and_reset(self):
-        game = SnakeGame(time_out=2)
+        game = SnakeGame(5, 5, render_mode=None, time_out=2, rewards=REWARDS)
         game.reset()
         game.food = (4, 4)
         self.assertFalse(game.step(STRAIGHT)[3])
@@ -87,13 +93,13 @@ class EnvironmentTests(unittest.TestCase):
         obs, _ = game.reset()
         self.assertEqual((game.steps, obs['steps_since_food'].item()), (0, 0))
         self.assertFalse(game.game_over or game.is_timed_out)
-        game = SnakeGame(time_out=2)
+        game = SnakeGame(5, 5, render_mode=None, time_out=2, rewards=REWARDS)
         game.reset()
         game.food = (2, 0)
         game.step(STRAIGHT)
         self.assertFalse(game.step(STRAIGHT)[3])  # Food resets the counter at the limit.
         self.assertEqual(game.steps_since_food, 0)
-        game = SnakeGame()
+        game = SnakeGame(5, 5, render_mode=None, time_out=None, rewards=REWARDS)
         game.reset()
         game.food = (4, 4)
         game.step(STRAIGHT)
@@ -101,7 +107,7 @@ class EnvironmentTests(unittest.TestCase):
             self.assertFalse(game.step(action)[3])
 
     def test_tail_vacates_but_body_collides(self):
-        game = SnakeGame(4, 4)
+        game = SnakeGame(4, 4, render_mode=None, time_out=None, rewards=REWARDS)
         game.reset()
         game.snake = [(1, 1), (1, 2), (0, 2), (0, 1)]
         game.direction = (0, -1)
@@ -119,7 +125,7 @@ class RenderingTests(unittest.TestCase):
         import pygame
         from play import run
 
-        game = SnakeGame(render_mode='human', fps=1000)
+        game = SnakeGame(5, 5, render_mode='human', time_out=None, rewards=REWARDS)
         try:
             game.reset()
             self.assertTrue(pygame.display.get_init())
@@ -148,7 +154,7 @@ class RenderingTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec('stable_baselines3')
                          and importlib.util.find_spec('matplotlib'), 'DQN dependencies not installed')
     def test_dqn_showcase_restarts_until_escape(self):
-        from unittest.mock import Mock, patch
+        from unittest.mock import Mock, call, patch
 
         import pygame
 
@@ -169,11 +175,12 @@ class RenderingTests(unittest.TestCase):
                     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
             return render(renderer, game)
 
-        with patch.object(Renderer, 'render', render_and_escape):
+        with patch.object(Renderer, 'render', render_and_escape), patch('pygame.time.Clock') as clock:
             showcase(model)
 
         self.assertEqual(starts, 3)
         self.assertEqual(model.predict.call_count, 2)
+        self.assertEqual(clock.return_value.tick.call_args_list, [call(15), call(15)])
         self.assertFalse(pygame.display.get_init())
 
 

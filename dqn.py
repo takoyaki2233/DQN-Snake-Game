@@ -1,9 +1,8 @@
 """Train Stable-Baselines3 DQN on Snake, plot scores, and showcase the model."""
 
-from contextlib import closing
 import csv
-import os
 from pathlib import Path
+import subprocess
 import sys
 
 import gymnasium as gym
@@ -13,32 +12,29 @@ from stable_baselines3.common.callbacks import BaseCallback
 import torch
 
 from game import SnakeGame
-from plot import plot_curves
 
 
 WIDTH, HEIGHT = 5, 5
 TIME_OUT = 50
-REWARDS = {"move": -0.01, "food": 10.0, "death": -10.0, "win": 20.0}
-SEED = 42
-TRAIN_STEPS = 10000
+REWARDS = {"move": -0.4, "food": 20.0, "death": -10.0, "win": 100.0}
+SEED = 67
+TRAIN_STEPS = 240_0000
 EPISODE_CSV = Path("DQN_episodes.csv")
 MODEL_PATH = Path("DQN.zip")
-PLOT_PATH = Path("DQN.png")
 DQN_PARAMS = {
     "learning_rate": 0.001,
     "buffer_size": 20_000,
     "learning_starts": 128,
     "batch_size": 64,
     "gamma": 0.99,
-    "train_freq": 1,
+    "train_freq": 2,
     "gradient_steps": 1,
     "target_update_interval": 250,
-    "exploration_fraction": 0.5,
+    "exploration_fraction": 50_000 / TRAIN_STEPS,
     "exploration_final_eps": 0.05,
     "policy_kwargs": {"net_arch": [128, 128]},
     "device": "cpu",
 }
-
 
 class SnakeObservation(gym.ObservationWrapper):
     def __init__(self, env):
@@ -50,7 +46,8 @@ class SnakeObservation(gym.ObservationWrapper):
     def observation(self, obs):
         """Flatten two grids (ordered body and food), plus the direction.
 
-        >>> env = SnakeObservation(SnakeGame(2, 2))
+        >>> env = SnakeObservation(SnakeGame(2, 2, render_mode=None,
+        ...                                  time_out=TIME_OUT, rewards=REWARDS))
         >>> raw = dict(snake=np.array([1, 0, 0, 0, -1, -1, -1, -1]),
         ...            food=np.array([1, 1]), direction=np.array([1, 0]))
         >>> env.observation(raw).tolist()
@@ -67,28 +64,33 @@ class SnakeObservation(gym.ObservationWrapper):
         return state
 
 
-def make_env(render_mode=None):
-    return SnakeObservation(SnakeGame(WIDTH, HEIGHT, time_out=TIME_OUT,
-                                      rewards=REWARDS, render_mode=render_mode))
+def make_env(render_mode):
+    return SnakeObservation(SnakeGame(WIDTH, HEIGHT, render_mode=render_mode,
+                                      time_out=TIME_OUT, rewards=REWARDS))
 
 
 def showcase(model):
-    with closing(make_env("human")) as env:
+    import pygame
+
+    clock = pygame.time.Clock()
+    with make_env("human") as env:
         obs, _ = env.reset()
         while not env.unwrapped.window_closed:
             action, _ = model.predict(obs, deterministic=True)
             obs, _, terminated, truncated, _ = env.step(action.item())
+            clock.tick(15)
             if (terminated or truncated) and not env.unwrapped.window_closed:
                 obs, _ = env.reset()
 
 
 class EpisodeScores(BaseCallback):
-    """Collect scores from completed training episodes.
+    """Print and collect scores from completed training episodes.
 
     >>> callback = EpisodeScores()
     >>> callback.num_timesteps = 5
     >>> callback.locals = {"dones": [False, True], "infos": [{"score": 2}, {"score": 3}]}
     >>> callback._on_step()
+    Episode 1: 3
     True
     >>> callback.scores
     [(5, 3)]
@@ -101,7 +103,9 @@ class EpisodeScores(BaseCallback):
     def _on_step(self):
         for done, info in zip(self.locals["dones"], self.locals["infos"]):
             if done:
-                self.scores.append((self.num_timesteps, info["score"]))
+                score = info["score"]
+                self.scores.append((self.num_timesteps, score))
+                #print(f"Episode {len(self.scores)}: {score}", flush=True)
         return True
 
     def _on_training_end(self):
@@ -111,29 +115,20 @@ class EpisodeScores(BaseCallback):
             writer.writerow(("episode", "training_steps", "score"))
             for episode, (step, score) in enumerate(self.scores, start=1):
                 writer.writerow((episode, step, score))
-                print(f"Episode {episode}: {score}")
         print(f"Saved: {EPISODE_CSV}")
 
 
 def main():
-    if TRAIN_STEPS < 1:
-        raise SystemExit("TRAIN_STEPS must be positive")
-
     torch.set_num_threads(1)
-    with closing(make_env()) as env:
+    with make_env(render_mode=None) as env:
         model = DQN("MlpPolicy", env, seed=SEED, **DQN_PARAMS)
         model.learn(total_timesteps=TRAIN_STEPS, callback=EpisodeScores())
         model.save(MODEL_PATH)
         print(f"Saved: {MODEL_PATH}")
 
-    plot_curves([EPISODE_CSV], PLOT_PATH)
-    print(f"Saved: {PLOT_PATH}")
-    if sys.platform == "win32":
-        try:
-            os.startfile(PLOT_PATH.resolve())
-        except OSError as error:
-            print(f"Could not open {PLOT_PATH}: {error}", file=sys.stderr)
+    plot_process = subprocess.Popen([sys.executable, Path(__file__).with_name("plot.py"), EPISODE_CSV])
     showcase(model)
+    plot_process.wait()
 
 
 if __name__ == "__main__":

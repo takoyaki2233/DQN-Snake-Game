@@ -3,6 +3,22 @@
 `game.py` 提供共用的 Gymnasium 環境，`play.py` 提供 Pygame 渲染與人工遊玩，`plot.py` 讀取逐局分數 CSV。
 DQN 與 Q-Learning 的訓練程式各自負責觀測編碼、獎勵設定和訓練參數。
 
+## Python 環境與安裝
+
+建議使用 **Python 3.13**，已在 Windows 的 Python 3.13.14 環境通過測試。
+目前使用的 Pygame 2.6.1 沒有適用於 Windows / Python 3.14 的預編譯套件，請使用 Python 3.13 建立虛擬環境。
+
+安裝 Python 3.13 後，在專案資料夾執行（Windows PowerShell）：
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install gymnasium numpy pygame matplotlib
+```
+
+以下 `python` 指令皆在啟用此虛擬環境後執行，也可直接用 `.\.venv\Scripts\python.exe` 取代 `python`。
+DQN 需要的 Stable-Baselines3 安裝方式見下方「DQN 訓練、繪圖與展示」。
+
 ## 接口
 
 ```python
@@ -12,7 +28,7 @@ env = SnakeGame(
     width=5, height=5,
     render_mode=None,
     time_out=100,
-    rewards={"food": 10},
+    rewards={"move": -0.01, "food": 10.0, "death": -10.0, "win": 20.0},
 )
 try:
     obs, info = env.reset(seed=42)
@@ -21,12 +37,13 @@ finally:
     env.close()
 ```
 
+- 建立 `SnakeGame` 時須明確傳入 `width`、`height`、`render_mode`、`time_out` 和 `rewards`。`render_mode=None` 關閉自動渲染。
 - `action_space` 是 `Discrete(3)`，`0` 直走、`1` 右轉、`2` 左轉，方向依畫面座標計算。
 - 使用 `reset()` 開局。死亡或填滿棋盤回傳 `terminated=True`，連續 `time_out` 步未吃食物回傳 `truncated=True`。兩者皆須在下一步前重新開局。`time_out=None` 關閉逾時。
 - `info["score"]` 是本局吃到的食物數。`info` 也包含 `ate_food` 和 `reason`，後者為 `None`、`"death"`、`"win"` 或 `"time_out"`。1×1 棋盤開局已填滿，第一步回傳勝利。
-- `rewards` 可覆蓋指定項目。預設值為 `move=-0.01`、`food=10`、`death=-10`、`win=20`，逾時當步給移動獎勵。
+- `rewards` 須提供 `move`、`food`、`death` 和 `win` 四項獎勵。逾時當步給移動獎勵。
 - `reset(seed=...)` 設定 Gymnasium 的亂數種子，`reset()` 延續亂數序列。
-- `render_mode="human"` 在 `reset()` 和 `step()` 時顯示棋盤，`fps` 設定顯示速度。關窗或 Esc 後可用 `env.unwrapped.window_closed` 讓回放迴圈退出。
+- `render_mode="human"` 在 `reset()` 和 `step()` 時顯示棋盤。關窗或 Esc 後可用 `env.unwrapped.window_closed` 讓回放迴圈退出。
 
 ## 觀察資料
 
@@ -46,7 +63,6 @@ finally:
 `game.py` 使用 Gymnasium 和 NumPy。人工遊玩需 Pygame，繪圖測試需 Matplotlib。
 
 ```bash
-python -m pip install gymnasium numpy pygame matplotlib
 python play.py
 python -m unittest -v
 ```
@@ -70,12 +86,12 @@ python -m pip install stable-baselines3 pygame matplotlib
 python dqn.py
 ```
 
-訓練完成後，`dqn.py` 依序印出每局分數，並寫入 `DQN_episodes.csv`、`DQN.zip` 和曲線圖 `DQN.png`。
-在 Windows 上，程式會用預設圖片程式開啟 `DQN.png`。接著用剛訓練好的模型開視窗連續玩，每局結束自動開下一局。按 Esc 或關閉遊戲視窗即可結束展示。
+訓練時，`dqn.py` 會在每局結束後立即印出分數。訓練完成後，一次寫入 `DQN_episodes.csv`，儲存 `DQN.zip`，並同時開啟 Tk 曲線圖與 Pygame 回放視窗。
+回放速度上限為每秒 15 幀，每局結束會自動開下一局。按 Esc 或關閉遊戲視窗即可結束回放。曲線圖可獨立關閉。
 訓練步數與超參數可在 `dqn.py` 上方調整 `TRAIN_STEPS` 和 `DQN_PARAMS`。
 
-`python plot.py` 讀取目前資料夾中已有的 `DQN_episodes.csv` 和 `QL_episodes.csv`，輸出 `learning_curve.png`。
-兩份資料都存在時會畫在同一張圖上。也可傳入指定的 CSV 路徑，並用 `-o` 設定圖檔名稱。
+`python plot.py` 讀取目前資料夾中已有的 `DQN_episodes.csv` 和 `QL_episodes.csv`，並開啟可縮放的 Tk 曲線圖視窗。兩份資料都存在時會畫在同一張圖上。也可傳入指定的 CSV 路徑。
+圖上顯示最近 100 局的移動平均。前 99 局用當時已完成的所有回合計算平均。
 
 ### 共用的逐局資料格式
 

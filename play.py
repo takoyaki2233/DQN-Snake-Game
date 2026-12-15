@@ -71,7 +71,7 @@ def draw_game_over(screen, game, manual):
     title_font.set_bold(True)
     hint_font = pygame.font.Font(None, round(24 * scale))
 
-    label = {"win": "You Win", "time_out": "Time Out"}.get(game.reason, "Game Over")
+    label = {"win": "You Win", "time_out": "Time Out", "death": "Game Over"}[game.reason]
     title = title_font.render(label, True, (248, 250, 252))
     hint = hint_font.render("press R to restart" if manual else "Episode finished",
                             True, (203, 213, 225))
@@ -95,7 +95,7 @@ def draw(screen, game, manual=False):
         x, y = game.food
         draw_cell(screen, x, y, (251, 113, 133))
 
-    if game.game_over or game.is_timed_out:
+    if game.reason is not None:
         draw_game_over(screen, game, manual)
     pygame.display.set_caption(f"Snake | Score {len(game.snake) - 1}")
     pygame.display.flip()
@@ -104,23 +104,16 @@ def draw(screen, game, manual=False):
 class Renderer:
     def __init__(self, game):
         self.screen = open_window(game)
-        self.clock = pygame.time.Clock()
         self.running = True
 
     def render(self, game):
-        if not self.running:
-            return False
         for event in pygame.event.get():
             if event.type == pygame.QUIT or (
                 event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
             ):
-                self.running = False
-        if not self.running:
-            self.close()
-            return False
+                self.close()
+                return
         draw(self.screen, game)
-        self.clock.tick(game.fps)
-        return True
 
     def close(self):
         self.running = False
@@ -131,7 +124,10 @@ class Renderer:
 def run(width, height):
     from game import SnakeGame, STRAIGHT, TURN_LEFT, TURN_RIGHT
 
-    game = SnakeGame(width, height)
+    game = SnakeGame(
+        width, height, render_mode=None, time_out=None,
+        rewards={"move": -0.01, "food": 10.0, "death": -10.0, "win": 20.0},
+    )
     game.reset()
     screen = open_window(game)
     try:
@@ -146,7 +142,7 @@ def run(width, height):
                 break
             if event.key == pygame.K_r:
                 game.reset()
-            elif event.key in KEYS and not (game.game_over or game.is_timed_out):
+            elif event.key in KEYS and game.reason is None:
                 target = KEYS[event.key]
                 dx, dy = game.direction
                 if target == (-dx, -dy):
